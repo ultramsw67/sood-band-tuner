@@ -1,0 +1,9 @@
+node_modules
+dist
+dev-dist
+.vite
+.DS_Store
+*.local
+.playwright
+test-results
+playwright-report

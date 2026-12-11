@@ -1,0 +1,518 @@
+import { useEffect, useRef, useState } from "react"
+import { DronePlayer, type DroneTimbre } from "./drone"
+import { describeMicError, openMicrophone } from "./mic"
+import { DemoVoice, demoOffsetCents, type DemoDrift } from "../lib/demo"
+import { concertToWritten, type Instrument } from "../lib/instruments"
+import { centsBetween, midiToFrequency, nearestNote } from "../lib/notes"
+import { PitchDetector, sineResidualRatio, type PitchEstimate } from "../lib/pitch-detector"
+
+export type TunerStatus = "silent" | "noisy" | "unstable" | "in-tune" | "sharp" | "flat"
+
+export interface TunerSnapshot {
+  status: TunerStatus
+  writtenMidi: number | null
+  concertMidi: number | null
+  cents: number
+  needle: number
+  frequency: number | null
+  clarity: number
+  rms: number
+  wobble: number
+  wobbleDots: number
+  wobbleLabel: string
+  message: string
+  symbol: "" | "✓" | "▲" | "▼"
+  micReady: boolean
+  micError: string | null
+  needsTap: boolean
+  demo: boolean
+  dronePlaying: boolean
+}
+
+export interface EngineOptions {
+  instrument: Instrument
+  referenceHz: number
+  tolerance: number
+  needle: "fast" | "smooth"
+  demo: boolean
+  demoCents: number
+  demoDrift: DemoDrift
+  demoAudible: boolean
+  demoWindow: number | null
+  demoConcertMidi: number
+  demoHold: boolean
+}
+
+const MESSAGE: Record<TunerStatus, string> = {
+  silent: "불어 보세요",
+  noisy: "주변이 시끄러워요. 악기에 가까이 대 주세요",
+  unstable: "소리를 길게 유지해 보세요",
+  "in-tune": "맞아요",
+  sharp: "높아요 · 조금 내려 주세요",
+  flat: "낮아요 · 조금 올려 주세요",
+}
+
+const SYMBOL: Record<TunerStatus, TunerSnapshot["symbol"]> = {
+  silent: "",
+  noisy: "",
+  unstable: "",
+  "in-tune": "✓",
+  sharp: "▲",
+  flat: "▼",
+}
+
+function emptySnapshot(): TunerSnapshot {
+  return {
+    status: "silent",
+    writtenMidi: null,
+    concertMidi: null,
+    cents: 0,
+    needle: 0,
+    frequency: null,
+    clarity: 0,
+    rms: 0,
+    wobble: 0,
+    wobbleDots: 0,
+    wobbleLabel: "",
+    message: "불어 보세요",
+    symbol: "",
+    micReady: false,
+    micError: null,
+    needsTap: true,
+    demo: false,
+    dronePlaying: false,
+  }
+}
+
+export class TunerEngine {
+  private opts: EngineOptions | null = null
+  private ctx: AudioContext | null = null
+  private stream: MediaStream | null = null
+  private analyser: AnalyserNode | null = null
+  private source: MediaStreamAudioSourceNode | null = null
+  private detector = new PitchDetector()
+  private buffer = new Float32Array(8192)
+  private demoVoice = new DemoVoice()
+  private drone = new DronePlayer()
+  private demoOsc: OscillatorNode | null = null
+  private demoGain: GainNode | null = null
+  private timer = 0
+  private looping = false
+  private starting: Promise<void> | null = null
+  private listeners = new Set<(snapshot: TunerSnapshot) => void>()
+  private snapshot = emptySnapshot()
+  private displayCents = 0
+  private lastMidi: number | null = null
+  private centsWindow: number[] = []
+  private lastVoicedAt = 0
+  private latchedInTune = false
+  private demoT0 = performance.now()
+  private droneFrequency: number | null = null
+  micReady = false
+  micError: string | null = null
+
+  subscribe(listener: (snapshot: TunerSnapshot) => void): () => void {
+    this.listeners.add(listener)
+    listener(this.snapshot)
+    return () => this.listeners.delete(listener)
+  }
+
+  getSnapshot(): TunerSnapshot {
+    return this.snapshot
+  }
+
+  configure(opts: EngineOptions): void {
+    const driftChanged = this.opts != null && opts.demoDrift !== this.opts.demoDrift
+    const turnedDemoOn = opts.demo && !this.opts?.demo
+    this.opts = opts
+    if (opts.demo) this.releaseMic()
+    if ((opts.demo && !this.looping) || turnedDemoOn) this.startLoop()
+    if (driftChanged || turnedDemoOn) this.resetDemoClock()
+    this.syncDemoTone()
+    this.publish({ ...this.snapshot, demo: opts.demo, micReady: this.micReady, micError: this.micError })
+  }
+
+  resetDemoClock(): void {
+    this.demoT0 = performance.now()
+    this.demoVoice.reset()
+  }
+
+  ensureContext(): AudioContext {
+    if (this.ctx) return this.ctx
+    const Ctx = window.AudioContext ?? window.webkitAudioContext
+    if (!Ctx) throw new Error("이 브라우저는 오디오를 지원하지 않아요.")
+    const ctx = new Ctx({ latencyHint: "interactive" })
+    ctx.onstatechange = () => {
+      if ((ctx.state as string) === "interrupted") {
+        this.micError = "다른 앱이 마이크를 쓰고 있어요"
+        this.publish({ ...this.snapshot, micError: this.micError })
+      }
+    }
+    this.ctx = ctx
+    return ctx
+  }
+
+  async resume(): Promise<void> {
+    const ctx = this.ensureContext()
+    this.unlock(ctx)
+    if (ctx.state !== "running") await ctx.resume()
+  }
+
+  startMic(options?: { quiet?: boolean }): Promise<void> {
+    if (this.micReady && this.analyser) return Promise.resolve()
+    if (this.starting) return this.starting
+    this.starting = this.openMic(Boolean(options?.quiet)).finally(() => {
+      this.starting = null
+    })
+    return this.starting
+  }
+
+  startDrone(frequency: number, title: string): void {
+    const ctx = this.ensureContext()
+    void ctx.resume()
+    this.unlock(ctx)
+    this.drone.start(ctx, frequency)
+    this.droneFrequency = frequency
+    this.setSession(true, title)
+    this.publish({ ...this.snapshot, dronePlaying: true })
+  }
+
+  setDroneFrequency(frequency: number): void {
+    this.droneFrequency = frequency
+    this.drone.setFrequency(frequency)
+  }
+
+  setDroneVolume(volume: number): void {
+    this.drone.setVolume(volume)
+  }
+
+  setDroneTimbre(timbre: DroneTimbre): void {
+    this.drone.setTimbre(timbre)
+  }
+
+  stopDrone(): void {
+    this.drone.stop()
+    this.droneFrequency = null
+    this.setSession(false, "")
+    this.publish({ ...this.snapshot, dronePlaying: false })
+  }
+
+  get dronePlaying(): boolean {
+    return this.drone.playing
+  }
+
+  dispose(): void {
+    this.looping = false
+    window.clearTimeout(this.timer)
+    this.stopDrone()
+    this.stopDemoTone()
+    this.releaseMic()
+    void this.ctx?.close()
+    this.ctx = null
+  }
+
+  private async openMic(quiet: boolean): Promise<void> {
+    try {
+      const ctx = this.ensureContext()
+      const resumed = ctx.resume()
+      this.unlock(ctx)
+      const streamPromise = openMicrophone()
+      await resumed
+      const stream = await streamPromise
+      if (this.opts?.demo) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      this.releaseMic()
+      this.stream = stream
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 8192
+      analyser.smoothingTimeConstant = 0
+      source.connect(analyser)
+      this.source = source
+      this.analyser = analyser
+      this.micReady = true
+      this.micError = null
+      for (const track of stream.getTracks()) {
+        track.onended = () => {
+          this.micReady = false
+          this.micError = "다른 앱이 마이크를 쓰고 있어요"
+          this.analyser = null
+          this.publish({ ...this.snapshot, micReady: false, micError: this.micError, needsTap: true })
+        }
+      }
+      this.startLoop()
+      this.publish({ ...this.snapshot, micReady: true, micError: null, needsTap: false })
+    } catch (error) {
+      this.micReady = false
+      this.micError = quiet ? null : describeMicError(error)
+      this.publish({
+        ...this.snapshot,
+        micReady: false,
+        micError: this.micError,
+        needsTap: true,
+        status: "silent",
+        message: this.micError ?? "불어 보세요",
+      })
+    }
+  }
+
+  private releaseMic(): void {
+    this.stream?.getTracks().forEach((track) => track.stop())
+    this.stream = null
+    this.source?.disconnect()
+    this.source = null
+    this.analyser?.disconnect()
+    this.analyser = null
+    this.micReady = false
+  }
+
+  private unlock(ctx: AudioContext): void {
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+    source.start()
+  }
+
+  private startLoop(): void {
+    if (this.looping) return
+    this.looping = true
+    const tick = () => {
+      if (!this.looping) return
+      this.timer = window.setTimeout(tick, 48)
+      this.frame()
+    }
+    tick()
+  }
+
+  private frame(): void {
+    const opts = this.opts
+    if (!opts) return
+    const sampleRate = this.ctx?.sampleRate ?? 48000
+    if (opts.demo) {
+      const frequency = this.demoFrequency(opts)
+      this.demoVoice.fill(this.buffer, sampleRate, frequency)
+      this.syncDemoTone(frequency)
+    } else if (this.analyser) {
+      if (this.buffer.length !== this.analyser.fftSize) {
+        this.buffer = new Float32Array(this.analyser.fftSize)
+      }
+      this.analyser.getFloatTimeDomainData(this.buffer)
+    } else {
+      this.renderSilence(opts, "불어 보세요")
+      return
+    }
+    const bounds = frequencyBounds(opts.instrument, opts.referenceHz)
+    const estimate = this.detector.detect(this.buffer, sampleRate, {
+      minFreq: bounds.min,
+      maxFreq: bounds.max,
+      rmsGate: 0.006,
+    })
+    this.consume(estimate, opts, sampleRate)
+  }
+
+  private demoFrequency(opts: EngineOptions): number {
+    const elapsed = opts.demoHold ? 0 : (performance.now() - this.demoT0) / 1000
+    const cents = demoOffsetCents(opts.demoDrift, opts.demoCents, Math.max(0, elapsed), opts.demoWindow ?? 8)
+    return midiToFrequency(opts.demoConcertMidi, opts.referenceHz) * 2 ** (cents / 1200)
+  }
+
+  private consume(estimate: PitchEstimate, opts: EngineOptions, sampleRate: number): void {
+    const now = performance.now()
+    if (estimate.frequency == null || estimate.clarity < 0.6) {
+      if (estimate.rms >= 0.05 && estimate.clarity < 0.5) {
+        this.renderStatus(opts, "noisy", null, null, 0, null, estimate)
+        return
+      }
+      if (now - this.lastVoicedAt < 220 && this.snapshot.writtenMidi != null && this.snapshot.status !== "silent") {
+        return
+      }
+      this.centsWindow = []
+      this.lastMidi = null
+      this.latchedInTune = false
+      this.renderSilence(opts, "불어 보세요")
+      return
+    }
+
+    if (this.droneFrequency != null && !opts.demo) {
+      const fromDrone = Math.abs(centsBetween(estimate.frequency, this.droneFrequency))
+      if (fromDrone < 12 && sineResidualRatio(this.buffer, estimate.frequency, sampleRate) < 0.05) {
+        this.centsWindow = []
+        this.renderSilence(opts, "드론 소리가 들리고 있어요. 이어폰을 써 주세요")
+        return
+      }
+    }
+
+    const nearest = nearestNote(estimate.frequency, opts.referenceHz)
+    const written = concertToWritten(nearest.midi, opts.instrument)
+    if (nearest.midi !== this.lastMidi) {
+      this.displayCents = nearest.cents
+      this.centsWindow = []
+      this.lastMidi = nearest.midi
+      this.latchedInTune = false
+    } else {
+      const follow = opts.needle === "fast" ? 0.55 : 0.22
+      this.displayCents += (nearest.cents - this.displayCents) * follow
+    }
+    this.centsWindow.push(nearest.cents)
+    if (this.centsWindow.length > 8) this.centsWindow.shift()
+    const wobble = this.centsWindow.length >= 4 ? deviation(this.centsWindow) : 0
+    const judged = median(this.centsWindow)
+    let status: TunerStatus
+    if (this.centsWindow.length >= 5 && wobble > 11) status = "unstable"
+    else if (Math.abs(judged) <= opts.tolerance) status = "in-tune"
+    else if (judged > 0) status = "sharp"
+    else status = "flat"
+
+    if (status === "in-tune" && !this.latchedInTune) {
+      this.latchedInTune = true
+      navigator.vibrate?.(14)
+    }
+    if (status !== "in-tune") this.latchedInTune = false
+    this.lastVoicedAt = now
+    this.renderStatus(opts, status, written, nearest.midi, judged, estimate.frequency, estimate, wobble)
+  }
+
+  private renderSilence(opts: EngineOptions, message: string): void {
+    this.renderStatus(opts, "silent", null, null, 0, null, { frequency: null, clarity: 0, rms: 0, method: "none" }, 0, message)
+  }
+
+  private renderStatus(
+    opts: EngineOptions,
+    status: TunerStatus,
+    writtenMidi: number | null,
+    concertMidi: number | null,
+    cents: number,
+    frequency: number | null,
+    estimate: PitchEstimate,
+    wobble = 0,
+    message = MESSAGE[status],
+  ): void {
+    const dots = wobbleDots(status === "silent" || status === "noisy" ? -1 : wobble)
+    this.publish({
+      status,
+      writtenMidi,
+      concertMidi,
+      cents,
+      needle: status === "silent" || status === "noisy" ? 0 : this.displayCents,
+      frequency,
+      clarity: estimate.clarity,
+      rms: estimate.rms,
+      wobble,
+      wobbleDots: dots.dots,
+      wobbleLabel: dots.label,
+      message,
+      symbol: message === MESSAGE[status] ? SYMBOL[status] : "",
+      micReady: this.micReady,
+      micError: this.micError,
+      needsTap: !opts.demo && !this.micReady,
+      demo: opts.demo,
+      dronePlaying: this.drone.playing,
+    })
+  }
+
+  private syncDemoTone(frequency?: number): void {
+    const opts = this.opts
+    if (!opts?.demo || !opts.demoAudible || frequency == null) {
+      this.stopDemoTone()
+      return
+    }
+    const ctx = this.ensureContext()
+    void ctx.resume()
+    if (!this.demoOsc) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = "sine"
+      gain.gain.value = 0.07
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start()
+      this.demoOsc = osc
+      this.demoGain = gain
+    }
+    this.demoOsc.frequency.setTargetAtTime(frequency, ctx.currentTime, 0.03)
+  }
+
+  private stopDemoTone(): void {
+    try {
+      this.demoOsc?.stop()
+    } catch {
+      /* already stopped */
+    }
+    this.demoOsc?.disconnect()
+    this.demoGain?.disconnect()
+    this.demoOsc = null
+    this.demoGain = null
+  }
+
+  private setSession(playing: boolean, title: string): void {
+    if (!("mediaSession" in navigator)) return
+    navigator.mediaSession.playbackState = playing ? "playing" : "paused"
+    if (playing) {
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "밴드튠 Lite" })
+    }
+  }
+
+  private publish(next: TunerSnapshot): void {
+    const prev = this.snapshot
+    this.snapshot = next
+    const moved =
+      prev.status !== next.status ||
+      prev.writtenMidi !== next.writtenMidi ||
+      prev.message !== next.message ||
+      prev.wobbleDots !== next.wobbleDots ||
+      prev.micReady !== next.micReady ||
+      prev.micError !== next.micError ||
+      prev.needsTap !== next.needsTap ||
+      prev.demo !== next.demo ||
+      prev.dronePlaying !== next.dronePlaying ||
+      Math.abs(prev.needle - next.needle) > 0.3 ||
+      Math.round(prev.cents) !== Math.round(next.cents) ||
+      Math.abs((prev.frequency ?? 0) - (next.frequency ?? 0)) > 0.15
+    if (!moved) return
+    for (const listener of this.listeners) listener(next)
+  }
+}
+
+function frequencyBounds(instrument: Instrument, a4: number): { min: number; max: number } {
+  return {
+    min: Math.max(27, midiToFrequency(instrument.soundingLow - 4, a4)),
+    max: Math.min(5000, midiToFrequency(instrument.soundingHigh + 5, a4)),
+  }
+}
+
+function deviation(values: number[]): number {
+  const center = values.reduce((sum, value) => sum + value, 0) / values.length
+  const variance = values.reduce((sum, value) => sum + (value - center) ** 2, 0) / values.length
+  return Math.sqrt(variance)
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+function wobbleDots(wobble: number): { dots: number; label: string } {
+  if (wobble < 0) return { dots: 0, label: "" }
+  if (wobble < 3) return { dots: 5, label: "흔들림 적음" }
+  if (wobble < 6) return { dots: 4, label: "흔들림 조금" }
+  if (wobble < 10) return { dots: 3, label: "흔들림 보통" }
+  if (wobble < 16) return { dots: 2, label: "흔들림 큼" }
+  return { dots: 1, label: "흔들림 많음" }
+}
+
+export function useTunerEngine(options: EngineOptions): TunerEngine {
+  const engineRef = useRef<TunerEngine | null>(null)
+  if (!engineRef.current) engineRef.current = new TunerEngine()
+  const engine = engineRef.current
+  const [, setTick] = useState(0)
+  useEffect(() => () => engine.dispose(), [engine])
+  useEffect(() => engine.subscribe(() => setTick((value) => value + 1)), [engine])
+  useEffect(() => {
+    engine.configure(options)
+  }, [engine, options])
+  return engine
+}
