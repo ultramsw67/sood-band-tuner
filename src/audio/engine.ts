@@ -4,7 +4,7 @@ import { describeMicError, openMicrophone } from "./mic"
 import { DemoVoice, demoOffsetCents, type DemoDrift } from "../lib/demo"
 import { concertToWritten, type Instrument } from "../lib/instruments"
 import { centsBetween, midiToFrequency, nearestNote } from "../lib/notes"
-import { PitchDetector, sineResidualRatio, type PitchEstimate } from "../lib/pitch-detector"
+import { PitchDetector, multiSineResidualRatio, sineResidualRatio, type PitchEstimate } from "../lib/pitch-detector"
 import type { ChordQuality } from "../lib/harmony"
 import { addSample, loadTendency, looksCold, saveTendency, tendencyKey, type TendencyMap } from "../lib/tendency"
 
@@ -32,6 +32,7 @@ export interface TunerSnapshot {
   /** 화음 드론이면 근음(실음)과 종류 */
   droneRootConcert: number | null
   droneQuality: ChordQuality
+  droneJust: boolean
   /** 악기가 아직 차가울 수 있음 (워밍업 힌트) */
   cold: boolean
 }
@@ -40,6 +41,8 @@ export interface DroneSpec {
   frequencies: number[]
   rootConcert: number
   quality: ChordQuality
+  /** 화음을 순정률로 울리는지 */
+  just?: boolean
 }
 
 export interface EngineOptions {
@@ -96,6 +99,7 @@ function emptySnapshot(): TunerSnapshot {
     dronePlaying: false,
     droneRootConcert: null,
     droneQuality: "single",
+    droneJust: true,
     cold: false,
   }
 }
@@ -268,12 +272,13 @@ export class TunerEngine {
     this.tendencyDirty = false
   }
 
-  private droneFields(): Pick<TunerSnapshot, "dronePlaying" | "droneRootConcert" | "droneQuality"> {
+  private droneFields(): Pick<TunerSnapshot, "dronePlaying" | "droneRootConcert" | "droneQuality" | "droneJust"> {
     const playing = this.drone.playing
     return {
       dronePlaying: playing,
       droneRootConcert: playing && this.droneSpec ? this.droneSpec.rootConcert : null,
       droneQuality: playing && this.droneSpec ? this.droneSpec.quality : "single",
+      droneJust: this.droneSpec?.just !== false,
     }
   }
 
@@ -424,7 +429,11 @@ export class TunerEngine {
     if (this.droneFrequencies.length > 0 && !opts.demo) {
       const frequency = estimate.frequency
       const fromDrone = Math.min(...this.droneFrequencies.map((drone) => Math.abs(centsBetween(frequency, drone))))
-      if (fromDrone < 12 && sineResidualRatio(this.buffer, frequency, sampleRate) < 0.05) {
+      const onlyDrone =
+        this.droneFrequencies.length > 1
+          ? multiSineResidualRatio(this.buffer, [...this.droneFrequencies, ...this.droneFrequencies.map((f) => f * 2)], sampleRate) < 0.08
+          : sineResidualRatio(this.buffer, frequency, sampleRate) < 0.05
+      if (fromDrone < 12 && onlyDrone) {
         this.centsWindow = []
         this.renderSilence(opts, "드론 소리가 들리고 있어요. 이어폰을 써 주세요")
         return
@@ -473,7 +482,8 @@ export class TunerEngine {
       this.tendencyDirty = true
       if (now - this.tendencySavedAt > 3000) this.flushTendency(now)
     }
-    if (!this.coldShown) {
+    const chordDrone = Boolean(this.droneSpec && this.droneSpec.quality !== "single")
+    if (!this.coldShown && !chordDrone) {
       this.recentJudged.push(cents)
       if (this.recentJudged.length > 80) this.recentJudged.shift()
       if (looksCold(this.recentJudged, now - this.firstVoicedAt)) {
@@ -586,6 +596,7 @@ export class TunerEngine {
       prev.dronePlaying !== next.dronePlaying ||
       prev.droneRootConcert !== next.droneRootConcert ||
       prev.droneQuality !== next.droneQuality ||
+      prev.droneJust !== next.droneJust ||
       prev.cold !== next.cold ||
       Math.abs(prev.needle - next.needle) > 0.3 ||
       Math.round(prev.cents) !== Math.round(next.cents) ||

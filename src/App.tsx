@@ -114,7 +114,7 @@ export function App() {
 
   // 기준음·화음 설정이 바뀌면 재생 중인 드론도 바로 따라간다
   useEffect(() => {
-    if (engine.dronePlaying && sheet === "drone") engine.setDrone(droneSpec())
+    if (engine.dronePlaying) engine.setDrone(droneSpec())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.referenceHz, settings.droneQuality, settings.droneJust, droneWritten, instrument.id])
 
@@ -263,7 +263,7 @@ export function App() {
       {confirmClear ? (
         <ConfirmDialog
           title="기록을 모두 지울까요?"
-          body="이 기기에 남은 롱톤 기록을 지워요. 지운 뒤에는 되돌릴 수 없어요."
+          body="이 기기에 남은 롱톤 기록과 내 경향 기록을 모두 지워요. 지운 뒤에는 되돌릴 수 없어요."
           confirmLabel="지우기"
           onClose={() => setConfirmClear(false)}
           onConfirm={() => {

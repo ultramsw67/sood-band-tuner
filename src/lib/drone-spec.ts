@@ -13,5 +13,5 @@ export function buildDroneSpec(
 ): DroneSpec {
   const rootConcert = writtenToConcert(writtenMidi, instrument)
   const root = midiToFrequency(rootConcert, referenceHz)
-  return { frequencies: chordFrequencies(root, quality, just), rootConcert, quality }
+  return { frequencies: chordFrequencies(root, quality, just), rootConcert, quality, just }
 }

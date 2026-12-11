@@ -27,7 +27,7 @@ export function TunerView({
   const showMic = snap.needsTap && !snap.demo
   const harmony =
     voiced && snap.concertMidi != null && snap.droneRootConcert != null
-      ? harmonyHint(snap.concertMidi, snap.droneRootConcert, snap.droneQuality, snap.cents)
+      ? harmonyHint(snap.concertMidi, snap.droneRootConcert, snap.droneQuality, snap.cents, snap.droneJust)
       : null
   const strobe = settings.meterStyle === "strobe"
   return (
@@ -92,7 +92,7 @@ export function TunerView({
             </p>
             {harmony ? (
               <p className={Math.abs(harmony.delta) <= settings.tolerance ? "harmony-line ok" : "harmony-line"} data-testid="harmony-hint">
-                화음 속 <strong>{harmony.role}</strong> · 순정률 목표 {harmony.targetCents > 0 ? `+${harmony.targetCents}` : harmony.targetCents}¢
+                화음 속 <strong>{harmony.role}</strong> · {snap.droneJust ? "순정률" : "평균율"} 목표 {harmony.targetCents > 0 ? `+${harmony.targetCents}` : harmony.targetCents}¢
                 {" · "}
                 {Math.abs(harmony.delta) <= settings.tolerance
                   ? "✓ 맑게 울려요"

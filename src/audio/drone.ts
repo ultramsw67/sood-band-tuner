@@ -22,7 +22,9 @@ export class DronePlayer {
       this.setFrequencies(frequencies)
       return
     }
-    this.disposeNow()
+    // 화음 종류가 바뀌어 음 개수가 다르면 옛 소리를 짧게 줄인 뒤 바꾼다 (딸깍 소리 방지)
+    if (this.playing && this.ctx === ctx) this.stop()
+    else this.disposeNow()
     const now = ctx.currentTime
     const filter = ctx.createBiquadFilter()
     const gain = ctx.createGain()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { PitchDetector, detectPitch } from "./pitch-detector"
+import { PitchDetector, detectPitch, multiSineResidualRatio } from "./pitch-detector"
 
 function sine(frequency: number, sampleRate: number, seconds: number, harmonic = 0): Float32Array {
   const length = Math.round(sampleRate * seconds)
@@ -58,5 +58,27 @@ describe("pitch detector", () => {
     const noise = new Float32Array(4096)
     for (let i = 0; i < noise.length; i++) noise[i] = (Math.random() - 0.5) * 0.004
     expect(detectPitch(noise, 44100).frequency).toBeNull()
+  })
+})
+
+
+describe("화음 드론 걸러내기", () => {
+  const sr = 48000
+  const make = (freqs: number[], extra = 0) => {
+    const out = new Float32Array(8192)
+    for (let i = 0; i < out.length; i += 1) {
+      let v = 0
+      freqs.forEach((f, k) => (v += (k === 0 ? 0.3 : 0.2) * Math.sin((2 * Math.PI * f * i) / sr + k)))
+      if (extra) v += 0.3 * Math.sin((2 * Math.PI * extra * i) / sr)
+      out[i] = v
+    }
+    return out
+  }
+  const chord = [261.63, 327.03, 392.44]
+  it("드론 화음만 들리면 남는 게 거의 없다", () => {
+    expect(multiSineResidualRatio(make(chord), [...chord, ...chord.map((f) => f * 2)], sr)).toBeLessThan(0.05)
+  })
+  it("다른 음을 같이 불면 많이 남는다", () => {
+    expect(multiSineResidualRatio(make(chord, 466.16), [...chord, ...chord.map((f) => f * 2)], sr)).toBeGreaterThan(0.2)
   })
 })

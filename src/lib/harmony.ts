@@ -45,16 +45,24 @@ export interface HarmonyHint {
  * 내가 부는 음이 드론 근음과 어떤 음정인지, 순정률로 예쁘게 울리려면 평균율에서 몇 센트로 불어야 하는지.
  * 화음 밖 음정은 null.
  */
-export function harmonyHint(playedConcertMidi: number, rootConcertMidi: number, quality: ChordQuality, cents: number): HarmonyHint | null {
+export function harmonyHint(
+  playedConcertMidi: number,
+  rootConcertMidi: number,
+  quality: ChordQuality,
+  cents: number,
+  just = true,
+): HarmonyHint | null {
   if (quality === "single") return null
   const interval = (((playedConcertMidi - rootConcertMidi) % 12) + 12) % 12
   const info = JUST_OFFSETS[interval]
-  if (!info) return null
-  const target = Math.round(info.cents)
+  // 화음에 없는 음(예: 장3화음 위의 단3도)은 드론과 부딪히므로 안내하지 않는다
+  if (!info || !CHORD_INTERVALS[quality].includes(interval)) return null
+  // 드론을 평균율로 울리면 목표도 평균율(0¢)
+  const offset = just ? info.cents : 0
   return {
     role: info.name,
-    targetCents: target,
-    delta: Math.round(cents - info.cents),
-    inChord: CHORD_INTERVALS[quality].includes(interval),
+    targetCents: Math.round(offset),
+    delta: Math.round(cents - offset),
+    inChord: true,
   }
 }

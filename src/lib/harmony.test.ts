@@ -37,6 +37,14 @@ describe("순정률 안내", () => {
   it("단음 드론이면 안내 없음", () => {
     expect(harmonyHint(64, 60, "single", 0)).toBeNull()
   })
+  it("화음에 없는 음(장3화음 위 단3도)은 안내 없음", () => {
+    expect(harmonyHint(63, 60, "major", 0)).toBeNull()
+  })
+  it("순정률을 끄면 목표는 0¢", () => {
+    const hint = harmonyHint(64, 60, "major", -4, false)
+    expect(hint?.targetCents).toBe(0)
+    expect(hint?.delta).toBe(-4)
+  })
   it("화음과 상관없는 음정이면 안내 없음", () => {
     expect(harmonyHint(61, 60, "major", 0)).toBeNull()
   })

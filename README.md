@@ -36,7 +36,8 @@ npx vercel
 ### Cloudflare Pages
 
 ```bash
-npx wrangler pages deploy dist --project-name bandtune-lite
+# 깃허브 페이지: dist 를 gh-pages 브랜치에 올린다 (주소 https://ultramsw67.github.io/sood-band-tuner/)
+npm run build && cd dist && touch .nojekyll && git init -b gh-pages && git add -A && git commit -m 배포 && git push -f https://github.com/ultramsw67/sood-band-tuner.git gh-pages
 ```
 
 처음이라면 Cloudflare 로그인 후 프로젝트를 만들면 됩니다. 대시보드에서 연결할 때는 빌드 명령 `npm run build`, 출력 디렉터리 `dist`를 지정합니다.

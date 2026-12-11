@@ -345,3 +345,45 @@ function transform(real: Float64Array, imag: Float64Array, inverse: boolean): vo
     }
   }
 }
+
+/**
+ * 여러 사인파(드론 화음의 각 음과 2배음)를 차례로 맞춰 뺀 뒤 남는 에너지 비율.
+ * 0 에 가까우면 들어온 소리가 드론뿐이라는 뜻이다.
+ */
+export function multiSineResidualRatio(samples: Float32Array, frequencies: number[], sampleRate: number): number {
+  const step = samples.length > 4096 ? 2 : 1
+  const residual = new Float32Array(Math.ceil(samples.length / step))
+  let signal = 0
+  for (let i = 0, j = 0; i < samples.length; i += step, j += 1) {
+    residual[j] = samples[i]
+    signal += samples[i] * samples[i]
+  }
+  if (signal < 1e-9 || frequencies.length === 0) return 1
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const frequency of frequencies) {
+      const omega = (2 * Math.PI * frequency * step) / sampleRate
+      let ss = 0
+      let cc = 0
+      let sc = 0
+      let ys = 0
+      let yc = 0
+      for (let j = 0; j < residual.length; j += 1) {
+        const s = Math.sin(omega * j)
+        const c = Math.cos(omega * j)
+        ss += s * s
+        cc += c * c
+        sc += s * c
+        ys += residual[j] * s
+        yc += residual[j] * c
+      }
+      const det = ss * cc - sc * sc
+      if (Math.abs(det) < 1e-9) continue
+      const a = (ys * cc - yc * sc) / det
+      const b = (ss * yc - sc * ys) / det
+      for (let j = 0; j < residual.length; j += 1) residual[j] -= a * Math.sin(omega * j) + b * Math.cos(omega * j)
+    }
+  }
+  let error = 0
+  for (let j = 0; j < residual.length; j += 1) error += residual[j] * residual[j]
+  return error / signal
+}
