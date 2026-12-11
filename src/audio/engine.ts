@@ -451,7 +451,7 @@ export class TunerEngine {
     if (!("mediaSession" in navigator)) return
     navigator.mediaSession.playbackState = playing ? "playing" : "paused"
     if (playing) {
-      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "밴드튠 Lite" })
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "수드 밴드튠 Lite" })
     }
   }
 

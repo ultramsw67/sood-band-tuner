@@ -318,7 +318,7 @@ export function LongToneView({
             </button>
           ))
         )}
-        <p className="legal">이 기록은 이 기기에만 저장돼요.</p>
+        <p className="legal">수드 밴드튠 Lite · 이 기록은 이 기기에만 저장돼요.</p>
       </section>
       {confirm ? (
         <ConfirmDialog

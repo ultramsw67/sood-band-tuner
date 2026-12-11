@@ -1,5 +1,6 @@
 {
   "name": "bandtune-lite",
+  "description": "수드 밴드튠 Lite (SOOD BandTune Lite) — 관악 단원을 위한 초간편 튜너와 롱톤 연습",
   "private": true,
   "version": "1.0.0",
   "type": "module",

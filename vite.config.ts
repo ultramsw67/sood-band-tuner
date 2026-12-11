@@ -11,9 +11,9 @@ export default defineConfig(({ mode }) => ({
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg", "icons/*.png", "fonts/*.woff2"],
       manifest: {
-        name: "밴드튠 Lite",
-        short_name: "밴드튠",
-        description: "관악 단원을 위한 초간편 튜너와 롱톤 연습. 기록은 이 기기에만 남아요.",
+        name: "수드 밴드튠 Lite (SOOD BandTune Lite)",
+        short_name: "수드 밴드튠",
+        description: "수드 밴드튠 Lite. 관악 단원을 위한 초간편 튜너와 롱톤 연습. 기록은 이 기기에만 남아요.",
         lang: "ko",
         id: "/",
         start_url: "/",

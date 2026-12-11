@@ -336,12 +336,13 @@ export function SettingsSheet({
       </section>
       <section className="set-section">
         <h3>연습 기록</h3>
-        <p className="hint">롱톤 기록은 이 기기에만 저장돼요. 서버로 보내지 않고, 소리도 녹음하지 않아요.</p>
+        <p className="hint">수드 밴드튠 Lite의 롱톤 기록은 이 기기에만 저장돼요. 서버로 보내지 않고, 소리도 녹음하지 않아요.</p>
         <button type="button" className="danger ghost" data-testid="settings-clear" onClick={onClearHistory}>
           기록 모두 지우기
         </button>
       </section>
-      <p className="legal">밴드튠 Lite · 내 연습 기록은 내 것이에요.</p>
+      <p className="legal">수드 밴드튠 Lite · SOOD BandTune Lite</p>
+      <p className="legal">내 연습 기록은 내 것이에요.</p>
     </Sheet>
   )
 }
