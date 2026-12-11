@@ -147,6 +147,7 @@ export function LongToneView({
     const duration = (current.beats * 60) / current.tempo
     const frequency = midiToFrequency(concert, current.settings.referenceHz)
     void engine.resume()
+    if (!current.settings.demoMode) void engine.startMic()
     current.onDemoCue({ concertMidi: concert, windowSec: duration, hold: true, resetClock: true })
     if (current.withDrone) engine.startDrone(frequency, "롱톤 드론")
     setCount(3)
@@ -293,6 +294,11 @@ export function LongToneView({
       <button type="button" className="primary" data-testid="longtone-start" onClick={begin}>
         시작
       </button>
+      {!settings.demoMode && !engine.getSnapshot().micReady ? (
+        <p className="hint" data-testid="longtone-mic-hint">
+          {engine.getSnapshot().micError ?? "마이크가 꺼져 있어요. [시작]을 누르면 마이크를 켜요."}
+        </p>
+      ) : null}
       <section className="history">
         <div className="history-head">
           <h2>최근 기록</h2>

@@ -99,6 +99,7 @@ export class TunerEngine {
   private timer = 0
   private looping = false
   private starting: Promise<void> | null = null
+  private quietStart = false
   private listeners = new Set<(snapshot: TunerSnapshot) => void>()
   private snapshot = emptySnapshot()
   private displayCents = 0
@@ -176,16 +177,30 @@ export class TunerEngine {
 
   startMic(options?: { quiet?: boolean }): Promise<void> {
     if (this.micReady && this.analyser) return Promise.resolve()
+    if (!options?.quiet) {
+      // 사용자가 누른 그 순간에 오디오를 다시 깨운다 (앞선 조용한 시도가 걸려 있어도 풀리게)
+      try {
+        const ctx = this.ensureContext()
+        this.unlock(ctx)
+        void ctx.resume().catch(() => undefined)
+      } catch {
+        /* 오디오 미지원 */
+      }
+      if (this.starting && this.quietStart) this.starting = null
+    }
     if (this.starting) return this.starting
-    this.starting = this.openMic(Boolean(options?.quiet)).finally(() => {
-      this.starting = null
+    this.quietStart = Boolean(options?.quiet)
+    const run = this.openMic(Boolean(options?.quiet)).finally(() => {
+      if (this.starting === run) this.starting = null
     })
-    return this.starting
+    this.starting = run
+    return run
   }
 
   startDrone(frequency: number, title: string): void {
     // 아이폰 무음 스위치가 켜져 있어도 드론이 들리게 (iOS 17+ Safari 의 Audio Session API)
-    setAudioSessionType(this.micReady || this.starting ? "play-and-record" : "playback")
+    // 재생 중에 방식이 바뀌면 소리가 끊길 수 있어, 처음부터 재생+녹음 방식으로 둔다
+    setAudioSessionType("play-and-record")
     const ctx = this.ensureContext()
     void ctx.resume()
     this.unlock(ctx)
@@ -233,11 +248,14 @@ export class TunerEngine {
     try {
       setAudioSessionType("play-and-record")
       const ctx = this.ensureContext()
-      const resumed = ctx.resume()
+      void ctx.resume().catch(() => undefined)
       this.unlock(ctx)
-      const streamPromise = openMicrophone()
-      await resumed
-      const stream = await streamPromise
+      const stream = await openMicrophone()
+      if (this.micReady && this.analyser) {
+        // 다른 시도가 먼저 마이크를 열었다
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       if (this.opts?.demo) {
         stream.getTracks().forEach((track) => track.stop())
         return
