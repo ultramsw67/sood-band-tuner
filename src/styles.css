@@ -46,6 +46,7 @@ button:focus-visible, input:focus-visible {
 }
 
 .app {
+  position: relative;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -685,3 +686,11 @@ h3 {
 @keyframes rise {
   from { transform: translateY(12px); }
 }
+
+/* 수트와후드 워터마크 (자동화 목록 규칙 66 — 리듬 연습 .brand · .paper::after 와 같게) */
+.brand { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0 0 8px; }
+.brand img { width: 60px; height: 60px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18); background: #fff; }
+.brand .wm { font-weight: 800; font-size: 17px; letter-spacing: 0.28em; margin-right: -0.28em; color: var(--ink); opacity: 0.16; line-height: 1.2; user-select: none; }
+.app::after { content: "수트와후드"; position: absolute; right: calc(12px + var(--safe-right)); bottom: calc(64px + var(--safe-bottom, 0px)); font-weight: 800; font-size: 15px; letter-spacing: 0.12em; color: currentColor; opacity: 0.14; pointer-events: none; z-index: 0; }
+.app:has(.onboard)::after, .app:has(.stage-mode)::after { display: none; }
+.site-foot { margin: 4px 0 0; text-align: center; font-size: 0.72rem; color: var(--muted); }

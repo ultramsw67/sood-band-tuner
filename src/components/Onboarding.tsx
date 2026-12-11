@@ -18,6 +18,10 @@ export function Onboarding({
   return (
     <div className="onboard" data-testid="onboarding">
       <header className="onboard-head">
+        <div className="brand">
+          <img src={`${import.meta.env.BASE_URL}img/sood-192.jpg`} alt="수트와후드 대표 이미지" width="60" height="60" />
+          <div className="wm" aria-label="수트와후드">수트와후드</div>
+        </div>
         <p className="kicker">수드 밴드튠 Lite · SOOD BandTune Lite</p>
         <h1>어떤 악기를 부세요?</h1>
         <p className="hint">언제든 설정에서 바꿀 수 있어요.</p>
@@ -67,6 +71,7 @@ export function Onboarding({
         </button>
         {!instrumentId ? <p className="hint">악기를 고르면 시작할 수 있어요.</p> : null}
         <p className="legal">수드 밴드튠 Lite는 마이크를 음정 계산에만 쓰고, 소리는 저장하지 않아요.</p>
+        <p className="site-foot">© 수트와후드 · SOOD</p>
       </footer>
     </div>
   )

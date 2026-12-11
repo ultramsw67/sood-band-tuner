@@ -142,7 +142,23 @@ export class TunerEngine {
     const Ctx = window.AudioContext ?? window.webkitAudioContext
     if (!Ctx) throw new Error("이 브라우저는 오디오를 지원하지 않아요.")
     const ctx = new Ctx({ latencyHint: "interactive" })
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !this.ctx) return
+      const state = this.ctx.state as string
+      if (state === "suspended" || state === "interrupted") {
+        void this.ctx.resume().then(() => {
+          if (this.micError === "다른 앱이 마이크를 쓰고 있어요" && this.micReady) {
+            this.micError = null
+            this.publish({ ...this.snapshot, micError: null })
+          }
+        }).catch(() => undefined)
+      }
+    })
     ctx.onstatechange = () => {
+      if ((ctx.state as string) === "running" && this.micReady && this.micError === "다른 앱이 마이크를 쓰고 있어요") {
+        this.micError = null
+        this.publish({ ...this.snapshot, micError: null })
+      }
       if ((ctx.state as string) === "interrupted") {
         this.micError = "다른 앱이 마이크를 쓰고 있어요"
         this.publish({ ...this.snapshot, micError: this.micError })
@@ -168,6 +184,8 @@ export class TunerEngine {
   }
 
   startDrone(frequency: number, title: string): void {
+    // 아이폰 무음 스위치가 켜져 있어도 드론이 들리게 (iOS 17+ Safari 의 Audio Session API)
+    setAudioSessionType(this.micReady || this.starting ? "play-and-record" : "playback")
     const ctx = this.ensureContext()
     void ctx.resume()
     this.unlock(ctx)
@@ -213,6 +231,7 @@ export class TunerEngine {
 
   private async openMic(quiet: boolean): Promise<void> {
     try {
+      setAudioSessionType("play-and-record")
       const ctx = this.ensureContext()
       const resumed = ctx.resume()
       this.unlock(ctx)
@@ -515,4 +534,17 @@ export function useTunerEngine(options: EngineOptions): TunerEngine {
     engine.configure(options)
   }, [engine, options])
   return engine
+}
+
+type AudioSessionType = "auto" | "playback" | "play-and-record" | "ambient" | "transient" | "transient-solo"
+
+/** iOS 17+ Safari: 무음 스위치를 무시하고 소리를 내며, 마이크와 재생을 함께 쓰게 한다. 다른 브라우저에서는 아무 일도 하지 않는다. */
+export function setAudioSessionType(type: AudioSessionType): void {
+  const session = (navigator as Navigator & { audioSession?: { type: AudioSessionType } }).audioSession
+  if (!session) return
+  try {
+    if (session.type !== type) session.type = type
+  } catch {
+    /* 지원하지 않는 값 */
+  }
 }
