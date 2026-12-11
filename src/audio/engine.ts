@@ -5,6 +5,8 @@ import { DemoVoice, demoOffsetCents, type DemoDrift } from "../lib/demo"
 import { concertToWritten, type Instrument } from "../lib/instruments"
 import { centsBetween, midiToFrequency, nearestNote } from "../lib/notes"
 import { PitchDetector, sineResidualRatio, type PitchEstimate } from "../lib/pitch-detector"
+import type { ChordQuality } from "../lib/harmony"
+import { addSample, loadTendency, looksCold, saveTendency, tendencyKey, type TendencyMap } from "../lib/tendency"
 
 export type TunerStatus = "silent" | "noisy" | "unstable" | "in-tune" | "sharp" | "flat"
 
@@ -27,6 +29,17 @@ export interface TunerSnapshot {
   needsTap: boolean
   demo: boolean
   dronePlaying: boolean
+  /** 화음 드론이면 근음(실음)과 종류 */
+  droneRootConcert: number | null
+  droneQuality: ChordQuality
+  /** 악기가 아직 차가울 수 있음 (워밍업 힌트) */
+  cold: boolean
+}
+
+export interface DroneSpec {
+  frequencies: number[]
+  rootConcert: number
+  quality: ChordQuality
 }
 
 export interface EngineOptions {
@@ -81,6 +94,9 @@ function emptySnapshot(): TunerSnapshot {
     needsTap: true,
     demo: false,
     dronePlaying: false,
+    droneRootConcert: null,
+    droneQuality: "single",
+    cold: false,
   }
 }
 
@@ -108,7 +124,14 @@ export class TunerEngine {
   private lastVoicedAt = 0
   private latchedInTune = false
   private demoT0 = performance.now()
-  private droneFrequency: number | null = null
+  private droneFrequencies: number[] = []
+  private droneSpec: DroneSpec | null = null
+  private tendency: TendencyMap | null = null
+  private tendencyDirty = false
+  private tendencySavedAt = 0
+  private firstVoicedAt = 0
+  private recentJudged: number[] = []
+  private coldShown = false
   micReady = false
   micError: string | null = null
 
@@ -144,6 +167,7 @@ export class TunerEngine {
     if (!Ctx) throw new Error("이 브라우저는 오디오를 지원하지 않아요.")
     const ctx = new Ctx({ latencyHint: "interactive" })
     document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") this.flushTendency()
       if (document.visibilityState !== "visible" || !this.ctx) return
       const state = this.ctx.state as string
       if (state === "suspended" || state === "interrupted") {
@@ -197,22 +221,24 @@ export class TunerEngine {
     return run
   }
 
-  startDrone(frequency: number, title: string): void {
-    // 아이폰 무음 스위치가 켜져 있어도 드론이 들리게 (iOS 17+ Safari 의 Audio Session API)
-    // 재생 중에 방식이 바뀌면 소리가 끊길 수 있어, 처음부터 재생+녹음 방식으로 둔다
+  startDrone(spec: DroneSpec, title: string): void {
+    // 재생 중에 방식이 바뀌면 소리가 끊길 수 있어, 처음부터 재생+녹음 방식으로 둔다 (무음 스위치도 무시)
     setAudioSessionType("play-and-record")
     const ctx = this.ensureContext()
     void ctx.resume()
     this.unlock(ctx)
-    this.drone.start(ctx, frequency)
-    this.droneFrequency = frequency
+    this.drone.start(ctx, spec.frequencies)
+    this.droneFrequencies = spec.frequencies
+    this.droneSpec = spec
     this.setSession(true, title)
-    this.publish({ ...this.snapshot, dronePlaying: true })
+    this.publish({ ...this.snapshot, ...this.droneFields() })
   }
 
-  setDroneFrequency(frequency: number): void {
-    this.droneFrequency = frequency
-    this.drone.setFrequency(frequency)
+  setDrone(spec: DroneSpec): void {
+    this.droneFrequencies = spec.frequencies
+    this.droneSpec = spec
+    this.drone.setFrequencies(spec.frequencies)
+    this.publish({ ...this.snapshot, ...this.droneFields() })
   }
 
   setDroneVolume(volume: number): void {
@@ -225,9 +251,30 @@ export class TunerEngine {
 
   stopDrone(): void {
     this.drone.stop()
-    this.droneFrequency = null
+    this.droneFrequencies = []
+    this.droneSpec = null
     this.setSession(false, "")
-    this.publish({ ...this.snapshot, dronePlaying: false })
+    this.publish({ ...this.snapshot, ...this.droneFields() })
+  }
+
+  dismissCold(): void {
+    this.coldShown = true
+    this.publish({ ...this.snapshot, cold: false })
+  }
+
+  /** 경향 기록을 지운 뒤 엔진이 들고 있는 사본도 비운다 */
+  reloadTendency(): void {
+    this.tendency = loadTendency()
+    this.tendencyDirty = false
+  }
+
+  private droneFields(): Pick<TunerSnapshot, "dronePlaying" | "droneRootConcert" | "droneQuality"> {
+    const playing = this.drone.playing
+    return {
+      dronePlaying: playing,
+      droneRootConcert: playing && this.droneSpec ? this.droneSpec.rootConcert : null,
+      droneQuality: playing && this.droneSpec ? this.droneSpec.quality : "single",
+    }
   }
 
   get dronePlaying(): boolean {
@@ -235,6 +282,7 @@ export class TunerEngine {
   }
 
   dispose(): void {
+    this.flushTendency()
     this.looping = false
     window.clearTimeout(this.timer)
     this.stopDrone()
@@ -373,9 +421,10 @@ export class TunerEngine {
       return
     }
 
-    if (this.droneFrequency != null && !opts.demo) {
-      const fromDrone = Math.abs(centsBetween(estimate.frequency, this.droneFrequency))
-      if (fromDrone < 12 && sineResidualRatio(this.buffer, estimate.frequency, sampleRate) < 0.05) {
+    if (this.droneFrequencies.length > 0 && !opts.demo) {
+      const frequency = estimate.frequency
+      const fromDrone = Math.min(...this.droneFrequencies.map((drone) => Math.abs(centsBetween(frequency, drone))))
+      if (fromDrone < 12 && sineResidualRatio(this.buffer, frequency, sampleRate) < 0.05) {
         this.centsWindow = []
         this.renderSilence(opts, "드론 소리가 들리고 있어요. 이어폰을 써 주세요")
         return
@@ -409,7 +458,36 @@ export class TunerEngine {
     }
     if (status !== "in-tune") this.latchedInTune = false
     this.lastVoicedAt = now
+    if (status !== "unstable" && this.centsWindow.length >= 5) this.learn(opts, written, judged, now)
     this.renderStatus(opts, status, written, nearest.midi, judged, estimate.frequency, estimate, wobble)
+  }
+
+  /** 경향 지도·워밍업 힌트용 측정값 모으기 (테스트 음원은 빼고) */
+  private learn(opts: EngineOptions, written: number, cents: number, now: number): void {
+    if (opts.demo) return
+    if (!this.firstVoicedAt) this.firstVoicedAt = now
+    // 화음 드론으로 일부러 순정률에 맞춰 부는 동안은 경향에 넣지 않는다
+    if (!(this.droneSpec && this.droneSpec.quality !== "single")) {
+      if (!this.tendency) this.tendency = loadTendency()
+      addSample(this.tendency, tendencyKey(opts.instrument.id, written), cents)
+      this.tendencyDirty = true
+      if (now - this.tendencySavedAt > 3000) this.flushTendency(now)
+    }
+    if (!this.coldShown) {
+      this.recentJudged.push(cents)
+      if (this.recentJudged.length > 80) this.recentJudged.shift()
+      if (looksCold(this.recentJudged, now - this.firstVoicedAt)) {
+        this.coldShown = true
+        this.publish({ ...this.snapshot, cold: true })
+      }
+    }
+  }
+
+  flushTendency(now = performance.now()): void {
+    if (!this.tendencyDirty || !this.tendency) return
+    saveTendency(this.tendency)
+    this.tendencyDirty = false
+    this.tendencySavedAt = now
   }
 
   private renderSilence(opts: EngineOptions, message: string): void {
@@ -446,7 +524,8 @@ export class TunerEngine {
       micError: this.micError,
       needsTap: !opts.demo && !this.micReady,
       demo: opts.demo,
-      dronePlaying: this.drone.playing,
+      ...this.droneFields(),
+      cold: this.snapshot.cold,
     })
   }
 
@@ -488,7 +567,7 @@ export class TunerEngine {
     if (!("mediaSession" in navigator)) return
     navigator.mediaSession.playbackState = playing ? "playing" : "paused"
     if (playing) {
-      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "수드 밴드튠 Lite" })
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "수드 밴드 튜너" })
     }
   }
 
@@ -505,6 +584,9 @@ export class TunerEngine {
       prev.needsTap !== next.needsTap ||
       prev.demo !== next.demo ||
       prev.dronePlaying !== next.dronePlaying ||
+      prev.droneRootConcert !== next.droneRootConcert ||
+      prev.droneQuality !== next.droneQuality ||
+      prev.cold !== next.cold ||
       Math.abs(prev.needle - next.needle) > 0.3 ||
       Math.round(prev.cents) !== Math.round(next.cents) ||
       Math.abs((prev.frequency ?? 0) - (next.frequency ?? 0)) > 0.15

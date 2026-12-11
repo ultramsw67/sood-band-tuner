@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useState } from "react"
 import { useTunerEngine, type TunerEngine } from "./audio/engine"
 import type { DemoDrift } from "./lib/demo"
-import { getInstrument, tuningConcertMidi, writtenToConcert, type Instrument } from "./lib/instruments"
-import { formatNote, formatReference, midiToFrequency } from "./lib/notes"
+import { getInstrument, tuningConcertMidi, type Instrument } from "./lib/instruments"
+import { formatNote, formatReference } from "./lib/notes"
 import { clearHistory, loadSettings, saveSettings, type Settings } from "./lib/storage"
+import { buildDroneSpec } from "./lib/drone-spec"
 import { LongToneView } from "./components/LongToneView"
 import { Onboarding } from "./components/Onboarding"
 import { DemoSheet, DroneSheet, InstrumentSheet, PitchSheet, SettingsSheet } from "./components/Panels"
 import { StageMode, TunerView } from "./components/TunerView"
+import { TendencyView } from "./components/TendencyView"
+import { clearTendency } from "./lib/tendency"
+import { applyUpdate, onUpdateReady } from "./update"
 import { ConfirmDialog, IconCaret, IconGear, IconLong, IconTuner, useLongPress } from "./components/widgets"
 
-type Tab = "tuner" | "longtone"
+type Tab = "tuner" | "longtone" | "tendency"
 type SheetName = "instrument" | "pitch" | "settings" | "drone" | "demo" | null
 
 export function App() {
@@ -20,13 +24,14 @@ export function App() {
   const [stage, setStage] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [updateReady, setUpdateReady] = useState(false)
+  useEffect(() => onUpdateReady(() => setUpdateReady(true)), [])
   const [demoCents, setDemoCents] = useState(0)
   const [demoDrift, setDemoDrift] = useState<DemoDrift>("stable")
   const [demoAudible, setDemoAudible] = useState(false)
   const [demoWindow, setDemoWindow] = useState<number | null>(null)
   const [demoHold, setDemoHold] = useState(false)
   const [demoConcert, setDemoConcert] = useState<number | null>(null)
-  const [droneWritten, setDroneWritten] = useState<number | null>(null)
   const instrument = getInstrument(settings.instrumentId) ?? getInstrument("eb-alto-sax")!
   const demoConcertMidi = demoConcert ?? tuningConcertMidi(instrument)
 
@@ -61,7 +66,7 @@ export function App() {
   const engine = useTunerEngine(options)
 
   useEffect(() => {
-    const theme = !settings.onboarded || (tab === "longtone" && !stage) ? "light" : "dark"
+    const theme = !settings.onboarded || (tab !== "tuner" && !stage) ? "light" : "dark"
     document.body.dataset.theme = theme
     document.documentElement.dataset.large = settings.largeText ? "true" : "false"
     const meta = document.querySelector('meta[name="theme-color"]')
@@ -93,15 +98,25 @@ export function App() {
     return () => sensor.stop()
   }, [settings.autoStage])
 
+  const droneWritten = settings.droneNotes[instrument.id] ?? instrument.tuningWritten
+
+  function droneSpec(midi = droneWritten) {
+    return buildDroneSpec(midi, instrument, settings.referenceHz, settings.droneQuality, settings.droneJust)
+  }
+
   function openDrone() {
-    const midi = droneWritten ?? instrument.tuningWritten
     void engine.resume()
-    engine.startDrone(
-      midiToFrequency(writtenToConcert(midi, instrument), settings.referenceHz),
-      `드론 ${formatNote(midi, settings.spelling)}`,
-    )
+    engine.setDroneTimbre(settings.droneTimbre)
+    engine.setDroneVolume(settings.droneVolume)
+    engine.startDrone(droneSpec(), `드론 ${formatNote(droneWritten, settings.spelling)}`)
     setSheet("drone")
   }
+
+  // 기준음·화음 설정이 바뀌면 재생 중인 드론도 바로 따라간다
+  useEffect(() => {
+    if (engine.dronePlaying && sheet === "drone") engine.setDrone(droneSpec())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.referenceHz, settings.droneQuality, settings.droneJust, droneWritten, instrument.id])
 
   function update(patch: Partial<Settings>) {
     setSettings((current) => {
@@ -127,6 +142,17 @@ export function App() {
   }
 
   const theme = stage || tab === "tuner" ? "dark" : "light"
+  const updateBanner = updateReady && !busy && !stage ? (
+    <div className="update-banner" role="status" data-testid="update-banner">
+      <span>새 버전이 있어요</span>
+      <button type="button" onClick={() => applyUpdate()}>
+        새로 고침
+      </button>
+      <button type="button" className="later" aria-label="나중에" onClick={() => setUpdateReady(false)}>
+        ×
+      </button>
+    </div>
+  ) : null
   return (
     <div className="app" data-theme={theme} data-contrast={settings.highContrast ? "true" : "false"} data-testid="app">
       {stage ? (
@@ -147,6 +173,7 @@ export function App() {
               테스트 음원 · {demoCents > 0 ? `+${demoCents}` : demoCents}¢
             </button>
           ) : null}
+          {updateBanner}
           <main className="main">
             {tab === "tuner" ? (
               <TunerView
@@ -155,7 +182,10 @@ export function App() {
                 settings={settings}
                 onDrone={openDrone}
                 onStage={() => setStage(true)}
+                onMeterStyle={(meterStyle) => update({ meterStyle })}
               />
+            ) : tab === "tendency" ? (
+              <TendencyView engine={engine} instrument={instrument} settings={settings} />
             ) : (
               <LongToneView
                 engine={engine}
@@ -204,18 +234,12 @@ export function App() {
         <DroneSheet
           engine={engine}
           instrument={instrument}
-          referenceHz={settings.referenceHz}
-          spelling={settings.spelling}
-          showConcert={settings.showConcert}
-          written={droneWritten ?? instrument.tuningWritten}
-          onWritten={(midi) => {
-            setDroneWritten(midi)
-            if (engine.dronePlaying) {
-              engine.setDroneFrequency(
-                midiToFrequency(writtenToConcert(midi, instrument), settings.referenceHz),
-              )
-            }
-          }}
+          settings={settings}
+          written={droneWritten}
+          spec={droneSpec()}
+          onChange={update}
+          onWritten={(midi) => update({ droneNotes: { ...settings.droneNotes, [instrument.id]: midi } })}
+          onPlay={() => engine.startDrone(droneSpec(), `드론 ${formatNote(droneWritten, settings.spelling)}`)}
           onClose={() => setSheet(null)}
         />
       ) : null}
@@ -244,6 +268,9 @@ export function App() {
           onClose={() => setConfirmClear(false)}
           onConfirm={() => {
             clearHistory()
+            engine.flushTendency()
+            clearTendency()
+            engine.reloadTendency()
             setConfirmClear(false)
           }}
         />
@@ -306,6 +333,14 @@ function TabBar({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
       <button type="button" className={tab === "longtone" ? "tab on" : "tab"} data-testid="tab-longtone" onClick={() => onChange("longtone")}>
         <IconLong />
         롱톤
+      </button>
+      <button type="button" className={tab === "tendency" ? "tab on" : "tab"} data-testid="tab-tendency" onClick={() => onChange("tendency")}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 18h16" />
+          <path d="M7 14l3-4 3 2 4-6" />
+          <circle cx="17" cy="6" r="1.2" fill="currentColor" />
+        </svg>
+        내 경향
       </button>
     </nav>
   )

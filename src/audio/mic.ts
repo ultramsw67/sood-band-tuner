@@ -21,8 +21,15 @@ export function openMicrophone(): Promise<MediaStream> {
 
 export function describeMicError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : ""
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  const homeApp =
+    window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
   if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    if (homeApp) {
+      return ios
+        ? "마이크가 있어야 음을 들을 수 있어요. 앱을 완전히 닫았다 다시 열고 마이크 「허용」을 눌러 주세요. 계속 안 되면 설정 › Safari › 마이크 를 「확인」 또는 「허용」으로 바꿔 주세요."
+        : "마이크가 있어야 음을 들을 수 있어요. 휴대폰 설정 › 애플리케이션 › 수드 밴드 튜너(또는 Chrome) › 권한 › 마이크 를 허용해 주세요."
+    }
     return ios
       ? "마이크가 있어야 음을 들을 수 있어요. 주소창 왼쪽 아이콘에서 마이크를 허용해 주세요. 아이폰은 보안 연결(HTTPS)에서만 마이크를 열 수 있어요."
       : "마이크가 있어야 음을 들을 수 있어요. 주소창의 자물쇠를 눌러 마이크를 허용해 주세요."

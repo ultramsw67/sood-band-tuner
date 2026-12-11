@@ -1,9 +1,9 @@
 import { createRoot } from "react-dom/client"
-import { registerSW } from "virtual:pwa-register"
+import { startUpdates } from "./update"
 import { App } from "./App"
 import "./styles.css"
 
-registerSW({ immediate: true })
+startUpdates()
 
 const root = document.getElementById("root")
 if (!root) throw new Error("root가 없어요")

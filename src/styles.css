@@ -181,7 +181,7 @@ h3 {
 
 .tabbar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   padding-bottom: calc(4px + var(--safe-bottom));
 }
 .app[data-theme="dark"] .tabbar {
@@ -694,3 +694,47 @@ h3 {
 .app::after { content: "수트와후드"; position: absolute; right: calc(12px + var(--safe-right)); bottom: calc(64px + var(--safe-bottom, 0px)); font-weight: 800; font-size: 15px; letter-spacing: 0.12em; color: currentColor; opacity: 0.14; pointer-events: none; z-index: 0; }
 .app:has(.onboard)::after, .app:has(.stage-mode)::after { display: none; }
 .site-foot { margin: 4px 0 0; text-align: center; font-size: 0.72rem; color: var(--muted); }
+
+/* ---------- v1.1 수드 밴드 튜너: 화음·경향·스트로브·워밍업·업데이트 ---------- */
+.meter-switch { all: unset; display: block; width: min(100%, 340px); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.meter-switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 8px; }
+.meter-switch .gauge { width: 100%; }
+.strobe { width: 100%; margin-top: 18px; }
+.strobe-band { position: relative; height: 54px; border-radius: 10px; overflow: hidden; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); }
+.strobe-row { position: absolute; left: -48px; right: -48px; height: 50%; }
+.strobe-row.a { top: 0; transform: translateX(var(--strobe-a, 0px)); background: repeating-linear-gradient(90deg, rgba(244, 247, 251, 0.75) 0 12px, transparent 12px 24px); }
+.strobe-row.b { bottom: 0; transform: translateX(var(--strobe-b, 0px)); background: repeating-linear-gradient(90deg, rgba(244, 247, 251, 0.45) 0 24px, transparent 24px 48px); }
+.strobe.s-in-tune .strobe-band { border-color: var(--teal, #5be0c2); box-shadow: 0 0 14px rgba(91, 224, 194, 0.3); }
+.strobe.s-sharp .strobe-row, .strobe.s-flat .strobe-row { filter: sepia(1) saturate(4) hue-rotate(-12deg); }
+.strobe.idle .strobe-row { opacity: 0.25; }
+.harmony-line { margin: 6px 0 0; font-size: 0.9rem; color: #f5c46b; text-align: center; }
+.harmony-line.ok { color: #6be6c9; }
+.harmony-line strong { font-weight: 800; }
+.warmup { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: rgba(245, 165, 36, 0.14); border: 1px solid rgba(245, 165, 36, 0.4); color: #ffe2a8; display: flex; gap: 10px; align-items: center; text-align: left; font-size: 0.86rem; line-height: 1.4; }
+.warmup p { margin: 0; flex: 1; }
+.warmup button { flex: none; border: 0; border-radius: 999px; padding: 8px 12px; font-weight: 700; background: #ffe2a8; color: #3b2a00; }
+.chord-box { margin: 10px 0 4px; }
+.chord-notes { margin: 6px 0; font-size: 0.95rem; }
+.update-banner { display: flex; align-items: center; gap: 8px; margin: 0 16px 6px; padding: 8px 12px; border-radius: 12px; background: #2f6bff; color: #fff; font-size: 0.88rem; font-weight: 600; }
+.update-banner span { flex: 1; }
+.update-banner button { border: 0; border-radius: 999px; padding: 6px 12px; background: #fff; color: #2f6bff; font-weight: 800; }
+.update-banner .later { background: transparent; color: #fff; padding: 6px 8px; font-size: 1.1rem; }
+.tendency h2 { margin: 0 0 6px; font-size: 1rem; }
+.tendency .card { margin-top: 14px; }
+.empty-card strong { display: block; margin-bottom: 4px; }
+.tendency-top { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tendency-top ul { list-style: none; margin: 0; padding: 0; font-size: 0.9rem; line-height: 1.7; }
+.tendency-top b { display: inline-block; min-width: 3.2em; }
+.tendency-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; }
+.tendency-oct { flex: none; width: 1.4em; padding-top: 8px; font-size: 0.75rem; color: var(--muted); text-align: right; }
+.tendency-cells { display: flex; flex-wrap: wrap; gap: 6px; }
+.tcell { min-width: 58px; padding: 6px 6px; border-radius: 10px; border: 1px solid #d9dee7; background: #fff; color: var(--ink); display: flex; flex-direction: column; align-items: center; gap: 1px; font: inherit; }
+.tcell-note { font-weight: 800; font-size: 0.9rem; }
+.tcell-mark { font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.tcell.m-high { background: #fff1db; border-color: #f2b35a; color: #7a4300; }
+.tcell.m-low { background: #e4eeff; border-color: #7aa2ff; color: #173d9c; }
+.tcell.m-ok { background: #e3f8f2; border-color: #66cdb2; color: #0c6b58; }
+.tcell.m-none { opacity: 0.5; }
+.tcell.on { outline: 2px solid var(--blue); outline-offset: 1px; }
+.tendency-detail { margin: 12px 0 0; padding: 10px; border-radius: 10px; background: #f3f5f8; font-size: 0.85rem; line-height: 1.45; }
+.tendency .danger.ghost { margin-top: 16px; }

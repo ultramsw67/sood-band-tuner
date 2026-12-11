@@ -3,20 +3,21 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 import { VitePWA } from "vite-plugin-pwa"
 
-const BASE = "/sood-bandtune-lite/"
+const BASE = "/sood-band-tuner/"
 
 export default defineConfig(({ mode }) => ({
   base: BASE,
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "1.1.0") },
   plugins: [
     react(),
     ...(mode === "https" ? [basicSsl()] : []),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       includeAssets: ["favicon.svg", "icons/*.png", "img/*.jpg", "fonts/*.woff2", "robots.txt"],
       manifest: {
-        name: "수드 밴드튠 Lite (SOOD BandTune Lite)",
-        short_name: "수드 밴드튠",
-        description: "수드 밴드튠 Lite. 관악 단원을 위한 초간편 튜너와 롱톤 연습. 기록은 이 기기에만 남아요.",
+        name: "수드 밴드 튜너 (SOOD Band Tuner)",
+        short_name: "수드 밴드 튜너",
+        description: "수드 밴드 튜너. 관악 단원을 위한 초간편 튜너와 롱톤 연습. 기록은 이 기기에만 남아요.",
         lang: "ko",
         id: BASE,
         start_url: BASE,

@@ -1,58 +1,76 @@
 export type DroneTimbre = "soft" | "bright"
 
-/** Warm single note: sine plus a quiet octave, low-pass, and a short gain ramp. */
+interface Voice {
+  osc: OscillatorNode
+  osc2: OscillatorNode
+  harm: GainNode
+  level: GainNode
+}
+
+/** 단음 또는 화음 드론: 음마다 사인파 + 옅은 옥타브, 함께 로우패스, 짧은 음량 경사 */
 export class DronePlayer {
-  private osc: OscillatorNode | null = null
-  private osc2: OscillatorNode | null = null
+  private voices: Voice[] = []
   private filter: BiquadFilterNode | null = null
   private gain: GainNode | null = null
-  private harm: GainNode | null = null
   private volume = 0.34
   private timbre: DroneTimbre = "soft"
+  private ctx: AudioContext | null = null
   playing = false
 
-  start(ctx: AudioContext, frequency: number): void {
-    if (this.playing && this.osc && this.osc.context === ctx) {
-      this.setFrequency(frequency)
+  start(ctx: AudioContext, frequencies: number[]): void {
+    if (this.playing && this.ctx === ctx && this.voices.length === frequencies.length) {
+      this.setFrequencies(frequencies)
       return
     }
     this.disposeNow()
     const now = ctx.currentTime
-    const osc = ctx.createOscillator()
-    const osc2 = ctx.createOscillator()
     const filter = ctx.createBiquadFilter()
     const gain = ctx.createGain()
-    const harm = ctx.createGain()
-    osc.type = "sine"
-    osc2.type = "sine"
-    osc.frequency.setValueAtTime(frequency, now)
-    osc2.frequency.setValueAtTime(frequency * 2, now)
     filter.type = "lowpass"
     filter.Q.value = 0.55
     filter.frequency.setValueAtTime(this.cutoff, now)
-    harm.gain.setValueAtTime(this.timbre === "soft" ? 0.09 : 0.2, now)
     gain.gain.setValueAtTime(0.0001, now)
     gain.gain.exponentialRampToValueAtTime(Math.max(0.001, this.volume), now + 0.05)
-    osc.connect(filter)
-    osc2.connect(harm)
-    harm.connect(filter)
     filter.connect(gain)
     gain.connect(ctx.destination)
-    osc.start(now)
-    osc2.start(now)
-    this.osc = osc
-    this.osc2 = osc2
+    // 여러 음이면 합쳐서 너무 커지지 않게 음마다 줄인다
+    const perVoice = frequencies.length > 1 ? 0.62 / Math.sqrt(frequencies.length) : 1
+    this.voices = frequencies.map((frequency, index) => {
+      const osc = ctx.createOscillator()
+      const osc2 = ctx.createOscillator()
+      const harm = ctx.createGain()
+      const level = ctx.createGain()
+      osc.type = "sine"
+      osc2.type = "sine"
+      osc.frequency.setValueAtTime(frequency, now)
+      osc2.frequency.setValueAtTime(frequency * 2, now)
+      harm.gain.setValueAtTime(this.harmLevel, now)
+      // 근음을 조금 더 크게
+      level.gain.setValueAtTime(perVoice * (index === 0 && frequencies.length > 1 ? 1.15 : 1), now)
+      osc.connect(level)
+      osc2.connect(harm)
+      harm.connect(level)
+      level.connect(filter)
+      osc.start(now)
+      osc2.start(now)
+      return { osc, osc2, harm, level }
+    })
     this.filter = filter
     this.gain = gain
-    this.harm = harm
+    this.ctx = ctx
     this.playing = true
   }
 
-  setFrequency(frequency: number): void {
-    if (!this.osc || !this.osc2) return
-    const when = this.osc.context.currentTime + 0.04
-    this.osc.frequency.linearRampToValueAtTime(frequency, when)
-    this.osc2.frequency.linearRampToValueAtTime(frequency * 2, when)
+  setFrequencies(frequencies: number[]): void {
+    if (!this.ctx || this.voices.length !== frequencies.length) {
+      if (this.ctx && this.playing) this.start(this.ctx, frequencies)
+      return
+    }
+    const when = this.ctx.currentTime + 0.04
+    this.voices.forEach((voice, index) => {
+      voice.osc.frequency.linearRampToValueAtTime(frequencies[index], when)
+      voice.osc2.frequency.linearRampToValueAtTime(frequencies[index] * 2, when)
+    })
   }
 
   setVolume(volume: number): void {
@@ -67,55 +85,58 @@ export class DronePlayer {
 
   setTimbre(timbre: DroneTimbre): void {
     this.timbre = timbre
-    if (!this.filter || !this.harm || !this.playing) return
+    if (!this.filter || !this.playing) return
     const now = this.filter.context.currentTime
     this.filter.frequency.linearRampToValueAtTime(this.cutoff, now + 0.06)
-    this.harm.gain.linearRampToValueAtTime(timbre === "soft" ? 0.09 : 0.2, now + 0.06)
+    for (const voice of this.voices) voice.harm.gain.linearRampToValueAtTime(this.harmLevel, now + 0.06)
   }
 
   stop(): void {
-    if (!this.playing || !this.gain || !this.osc) {
+    if (!this.playing || !this.gain || !this.ctx) {
       this.playing = false
       return
     }
-    const now = this.osc.context.currentTime
+    const now = this.ctx.currentTime
     const gain = this.gain
-    const osc = this.osc
-    const osc2 = this.osc2
     gain.gain.cancelScheduledValues(now)
     gain.gain.setValueAtTime(Math.max(gain.gain.value, 0.0001), now)
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06)
-    osc.stop(now + 0.07)
-    osc2?.stop(now + 0.07)
+    for (const voice of this.voices) {
+      voice.osc.stop(now + 0.07)
+      voice.osc2.stop(now + 0.07)
+    }
+    this.voices = []
     this.playing = false
-    this.osc = null
-    this.osc2 = null
     this.filter = null
     this.gain = null
-    this.harm = null
   }
 
   disposeNow(): void {
-    try {
-      this.osc?.stop()
-      this.osc2?.stop()
-    } catch {
-      /* already stopped */
+    for (const voice of this.voices) {
+      try {
+        voice.osc.stop()
+        voice.osc2.stop()
+      } catch {
+        /* already stopped */
+      }
+      voice.osc.disconnect()
+      voice.osc2.disconnect()
+      voice.harm.disconnect()
+      voice.level.disconnect()
     }
-    this.osc?.disconnect()
-    this.osc2?.disconnect()
+    this.voices = []
     this.filter?.disconnect()
     this.gain?.disconnect()
-    this.harm?.disconnect()
-    this.osc = null
-    this.osc2 = null
     this.filter = null
     this.gain = null
-    this.harm = null
     this.playing = false
   }
 
   private get cutoff(): number {
     return this.timbre === "soft" ? 900 : 2600
+  }
+
+  private get harmLevel(): number {
+    return this.timbre === "soft" ? 0.09 : 0.2
   }
 }

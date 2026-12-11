@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import {
   FAMILY_LABEL,
   FAMILY_ORDER,
@@ -15,6 +15,7 @@ import {
 } from "../lib/notes"
 import type { EndTrend } from "../lib/longtone"
 import type { TunerStatus } from "../audio/engine"
+import { strobeSpeed } from "../lib/tendency"
 
 export function IconTuner() {
   return (
@@ -414,4 +415,53 @@ export function useLongPress(onLong: () => void, ms = 560) {
       return did
     },
   }
+}
+
+/** 스트로브 표시: 높으면 무늬가 오른쪽으로, 낮으면 왼쪽으로 흐르고, 맞으면 멈춘다 */
+export function Strobe({
+  getCents,
+  tolerance,
+  status,
+  visible,
+}: {
+  getCents: () => number
+  tolerance: number
+  status: TunerStatus
+  visible: boolean
+}) {
+  const bandRef = useRef<HTMLDivElement | null>(null)
+  const live = useRef({ getCents, tolerance, visible })
+  live.current = { getCents, tolerance, visible }
+  useEffect(() => {
+    let frame = 0
+    let offset = 0
+    let last = performance.now()
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+      const current = live.current
+      const speed = current.visible ? strobeSpeed(current.getCents(), current.tolerance) : 0
+      offset = (offset + speed * dt) % 48
+      const band = bandRef.current
+      if (band) {
+        band.style.setProperty("--strobe-a", `${offset}px`)
+        band.style.setProperty("--strobe-b", `${-offset * 0.5}px`)
+      }
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return (
+    <div className={`strobe s-${status}${visible ? "" : " idle"}`} aria-hidden="true">
+      <div className="strobe-band" ref={bandRef}>
+        <span className="strobe-row a" />
+        <span className="strobe-row b" />
+      </div>
+      <div className="gauge-scale">
+        <span>◀ 낮음</span>
+        <span>높음 ▶</span>
+      </div>
+    </div>
+  )
 }

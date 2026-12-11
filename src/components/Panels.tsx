@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
-import type { TunerEngine } from "../audio/engine"
-import type { DroneTimbre } from "../audio/drone"
+import type { DroneSpec, TunerEngine } from "../audio/engine"
+import { CHORD_INTERVALS, CHORD_LABEL } from "../lib/harmony"
 import type { DemoDrift } from "../lib/demo"
 import { searchInstruments, writtenToConcert, type Instrument } from "../lib/instruments"
-import { PITCH_CLASS_LETTERS, formatNote, formatPitchClass, midiToFrequency, midiToOctave, type NoteSpelling } from "../lib/notes"
+import { PITCH_CLASS_LETTERS, formatNote, formatPitchClass, midiToOctave } from "../lib/notes"
 import type { Settings } from "../lib/storage"
 import { InstrumentList, NoteGlyph, ReferencePicker, Sheet } from "./widgets"
 
@@ -136,51 +136,76 @@ export function DemoSheet({
 export function DroneSheet({
   engine,
   instrument,
-  referenceHz,
-  spelling,
-  showConcert,
+  settings,
   written,
+  spec,
+  onChange,
   onWritten,
+  onPlay,
   onClose,
 }: {
   engine: TunerEngine
   instrument: Instrument
-  referenceHz: number
-  spelling: NoteSpelling
-  showConcert: boolean
+  settings: Settings
   written: number
+  spec: DroneSpec
+  onChange: (patch: Partial<Settings>) => void
   onWritten: (midi: number) => void
+  onPlay: () => void
   onClose: () => void
 }) {
-  const [timbre, setTimbre] = useState<DroneTimbre>("soft")
-  const [volume, setVolume] = useState(0.34)
-  const [tip] = useState(() => sessionStorage.getItem("bandtune-lite-earphone-tip") !== "1")
+  const { spelling, showConcert } = settings
+  const [tip] = useState(() => sessionStorage.getItem("sood-band-tuner-earphone-tip") !== "1")
   const concert = writtenToConcert(written, instrument)
-  const frequency = midiToFrequency(concert, referenceHz)
   const playing = engine.dronePlaying
 
   useEffect(() => {
-    sessionStorage.setItem("bandtune-lite-earphone-tip", "1")
+    sessionStorage.setItem("sood-band-tuner-earphone-tip", "1")
   }, [])
 
-  useEffect(() => {
-    if (playing) engine.setDroneFrequency(frequency)
-  }, [engine, frequency, playing])
-
-  const play = () => {
-    engine.startDrone(frequency, `드론 ${formatNote(written, spelling)}`)
-  }
+  const chordNotes = CHORD_INTERVALS[settings.droneQuality].map((semi) => formatPitchClass(written + semi, spelling))
 
   return (
     <Sheet title="드론" testId="drone-sheet" onClose={onClose}>
       <div className="drone-now">
         <NoteGlyph midi={written} spelling={spelling} size="md" />
         <div>
-          <strong>악보 {formatNote(written, spelling)}</strong>
+          <strong>
+            악보 {formatNote(written, spelling)}
+            {settings.droneQuality !== "single" ? ` ${CHORD_LABEL[settings.droneQuality]}` : ""}
+          </strong>
           {showConcert ? <span>실음 {formatNote(concert, spelling)}</span> : null}
-          <span>{frequency.toFixed(1)} Hz</span>
+          <span>{spec.frequencies[0].toFixed(1)} Hz</span>
         </div>
       </div>
+      <div className="segmented" role="group" aria-label="드론 종류" data-testid="drone-quality">
+        {(["single", "major", "minor"] as const).map((quality) => (
+          <button
+            key={quality}
+            type="button"
+            className={settings.droneQuality === quality ? "on" : ""}
+            data-testid={`quality-${quality}`}
+            onClick={() => onChange({ droneQuality: quality })}
+          >
+            {CHORD_LABEL[quality]}
+          </button>
+        ))}
+      </div>
+      {settings.droneQuality !== "single" ? (
+        <div className="chord-box">
+          <p className="chord-notes">
+            악보 기준 <strong>{chordNotes.join(" · ")}</strong>
+          </p>
+          <label className="toggle-row">
+            <span>순정률로 맞추기</span>
+            <input type="checkbox" checked={settings.droneJust} onChange={(event) => onChange({ droneJust: event.target.checked })} />
+          </label>
+          <p className="hint">
+            화음 안에서 3도는 평균율보다 조금 옮겨 불어야 맑게 울려요. 장3도는 약 14¢ 낮게, 단3도는 약 16¢ 높게, 5도는 약 2¢ 높게.
+            드론을 켜 둔 채 불면 튜너 화면에 목표가 나와요.
+          </p>
+        </div>
+      ) : null}
       <div className="note-grid">
         {PITCH_CLASS_LETTERS.map((label, pitchClass) => {
           const selected = ((written % 12) + 12) % 12 === pitchClass
@@ -207,10 +232,24 @@ export function DroneSheet({
         </button>
       </div>
       <div className="segmented">
-        <button type="button" className={timbre === "soft" ? "on" : ""} onClick={() => { setTimbre("soft"); engine.setDroneTimbre("soft") }}>
+        <button
+          type="button"
+          className={settings.droneTimbre === "soft" ? "on" : ""}
+          onClick={() => {
+            onChange({ droneTimbre: "soft" })
+            engine.setDroneTimbre("soft")
+          }}
+        >
           부드럽게
         </button>
-        <button type="button" className={timbre === "bright" ? "on" : ""} onClick={() => { setTimbre("bright"); engine.setDroneTimbre("bright") }}>
+        <button
+          type="button"
+          className={settings.droneTimbre === "bright" ? "on" : ""}
+          onClick={() => {
+            onChange({ droneTimbre: "bright" })
+            engine.setDroneTimbre("bright")
+          }}
+        >
           밝게
         </button>
       </div>
@@ -221,15 +260,15 @@ export function DroneSheet({
           min={0}
           max={1}
           step={0.01}
-          value={volume}
+          value={settings.droneVolume}
           onChange={(event) => {
             const next = Number(event.target.value)
-            setVolume(next)
             engine.setDroneVolume(next)
+            onChange({ droneVolume: next })
           }}
         />
       </label>
-      <button type="button" className="primary" data-testid="drone-toggle" onClick={() => (playing ? engine.stopDrone() : play())}>
+      <button type="button" className="primary" data-testid="drone-toggle" onClick={() => (playing ? engine.stopDrone() : onPlay())}>
         {playing ? "정지" : "재생"}
       </button>
       {tip ? <p className="hint">이어폰을 쓰면 더 정확해요. 스피커로 틀면 튜너가 드론 소리를 들을 수 있어요.</p> : null}
@@ -306,6 +345,23 @@ export function SettingsSheet({
         </div>
       </section>
       <section className="set-section">
+        <h3>표시</h3>
+        <div className="segmented">
+          <button type="button" className={settings.meterStyle === "needle" ? "on" : ""} onClick={() => onChange({ meterStyle: "needle" })}>
+            바늘
+          </button>
+          <button type="button" className={settings.meterStyle === "strobe" ? "on" : ""} data-testid="meter-strobe" onClick={() => onChange({ meterStyle: "strobe" })}>
+            스트로브
+          </button>
+        </div>
+        <p className="hint">스트로브는 무늬가 멈추면 맞은 거예요. 미세하게 맞출 때 좋아요. 튜너 화면의 표시를 눌러도 바뀌어요.</p>
+        <label className="toggle-row">
+          <span>워밍업 힌트</span>
+          <input type="checkbox" checked={settings.warmupHint} onChange={(event) => onChange({ warmupHint: event.target.checked })} />
+        </label>
+        <p className="hint">처음 몇 분 동안 음이 계속 낮으면 「악기가 아직 차가울 수 있어요」라고 알려 줘요.</p>
+      </section>
+      <section className="set-section">
         <h3>화면</h3>
         <label className="toggle-row">
           <span>어두운 곳에서 무대 모드</span>
@@ -336,12 +392,12 @@ export function SettingsSheet({
       </section>
       <section className="set-section">
         <h3>연습 기록</h3>
-        <p className="hint">수드 밴드튠 Lite의 롱톤 기록은 이 기기에만 저장돼요. 서버로 보내지 않고, 소리도 녹음하지 않아요.</p>
+        <p className="hint">수드 밴드 튜너의 롱톤 기록과 내 경향은 이 기기에만 저장돼요. 서버로 보내지 않고, 소리도 녹음하지 않아요. 아래 버튼은 둘 다 지워요.</p>
         <button type="button" className="danger ghost" data-testid="settings-clear" onClick={onClearHistory}>
           기록 모두 지우기
         </button>
       </section>
-      <p className="legal">수드 밴드튠 Lite · SOOD BandTune Lite</p>
+      <p className="legal">수드 밴드 튜너 · SOOD Band Tuner · v{__APP_VERSION__}</p>
       <p className="legal">내 연습 기록은 내 것이에요.</p>
     </Sheet>
   )

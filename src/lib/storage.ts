@@ -1,4 +1,5 @@
 import type { EndTrend } from "./longtone"
+import type { ChordQuality } from "./harmony"
 import { clampReference, type NoteSpelling } from "./notes"
 
 export interface Settings {
@@ -13,6 +14,14 @@ export interface Settings {
   largeText: boolean
   highContrast: boolean
   demoMode: boolean
+  /** 악기별 마지막 드론 음(악보 MIDI) */
+  droneNotes: Record<string, number>
+  droneQuality: ChordQuality
+  droneJust: boolean
+  droneTimbre: "soft" | "bright"
+  droneVolume: number
+  meterStyle: "needle" | "strobe"
+  warmupHint: boolean
 }
 
 export interface LongToneRecord {
@@ -51,6 +60,13 @@ export const defaultSettings: Settings = {
   largeText: false,
   highContrast: false,
   demoMode: false,
+  droneNotes: {},
+  droneQuality: "single",
+  droneJust: true,
+  droneTimbre: "soft",
+  droneVolume: 0.34,
+  meterStyle: "needle",
+  warmupHint: true,
 }
 
 export function loadSettings(): Settings {
@@ -82,7 +98,26 @@ export function sanitizeSettings(input: Partial<Settings>): Settings {
     largeText: Boolean(input.largeText),
     highContrast: Boolean(input.highContrast),
     demoMode: Boolean(input.demoMode),
+    droneNotes: sanitizeDroneNotes(input.droneNotes),
+    droneQuality: input.droneQuality === "major" || input.droneQuality === "minor" ? input.droneQuality : "single",
+    droneJust: input.droneJust !== false,
+    droneTimbre: input.droneTimbre === "bright" ? "bright" : "soft",
+    droneVolume:
+      typeof input.droneVolume === "number" && Number.isFinite(input.droneVolume)
+        ? Math.min(1, Math.max(0, input.droneVolume))
+        : defaultSettings.droneVolume,
+    meterStyle: input.meterStyle === "strobe" ? "strobe" : "needle",
+    warmupHint: input.warmupHint !== false,
   }
+}
+
+function sanitizeDroneNotes(input: unknown): Record<string, number> {
+  if (!input || typeof input !== "object") return {}
+  const out: Record<string, number> = {}
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 12 && value <= 120) out[key] = value
+  }
+  return out
 }
 
 export function loadHistory(): LongToneRecord[] {

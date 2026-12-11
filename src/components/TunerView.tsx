@@ -3,7 +3,8 @@ import { describeWritten } from "../lib/instruments"
 import type { Instrument } from "../lib/instruments"
 import { formatCents } from "../lib/notes"
 import type { Settings } from "../lib/storage"
-import { Gauge, IconNote, IconStage, NoteGlyph, useLongPress } from "./widgets"
+import { harmonyHint } from "../lib/harmony"
+import { Gauge, IconNote, IconStage, NoteGlyph, Strobe, useLongPress } from "./widgets"
 
 export function TunerView({
   engine,
@@ -11,17 +12,24 @@ export function TunerView({
   settings,
   onDrone,
   onStage,
+  onMeterStyle,
 }: {
   engine: TunerEngine
   instrument: Instrument
   settings: Settings
   onDrone: () => void
   onStage: () => void
+  onMeterStyle: (style: "needle" | "strobe") => void
 }) {
   const snap = engine.getSnapshot()
   const voiced = snap.status !== "silent" && snap.status !== "noisy" && snap.writtenMidi != null
   const longPress = useLongPress(onStage)
   const showMic = snap.needsTap && !snap.demo
+  const harmony =
+    voiced && snap.concertMidi != null && snap.droneRootConcert != null
+      ? harmonyHint(snap.concertMidi, snap.droneRootConcert, snap.droneQuality, snap.cents)
+      : null
+  const strobe = settings.meterStyle === "strobe"
   return (
     <div className="tuner" data-testid="tuner" data-status={snap.status}>
       <div
@@ -32,6 +40,16 @@ export function TunerView({
         onPointerLeave={longPress.onPointerLeave}
         onContextMenu={longPress.onContextMenu}
       >
+        {snap.cold && settings.warmupHint && !showMic ? (
+          <div className="warmup" role="status" data-testid="warmup-hint">
+            <p>
+              <strong>악기가 아직 차가울 수 있어요.</strong> 차가우면 음이 낮게 나와요. 1~2분 불어 데운 뒤 다시 맞춰 보세요.
+            </p>
+            <button type="button" onClick={() => engine.dismissCold()}>
+              알겠어요
+            </button>
+          </div>
+        ) : null}
         {showMic ? (
           <div className="mic-card" data-testid="mic-card">
             <h2>마이크를 켜 주세요</h2>
@@ -51,7 +69,19 @@ export function TunerView({
                 ? describeWritten(snap.writtenMidi, instrument, settings.spelling, settings.showConcert)
                 : "악보 음이 여기에 크게 보여요"}
             </p>
-            <Gauge cents={snap.needle} tolerance={settings.tolerance} status={snap.status} visible={voiced} />
+            <button
+              type="button"
+              className="meter-switch"
+              data-testid="meter-switch"
+              aria-label={strobe ? "바늘 표시로 바꾸기" : "스트로브 표시로 바꾸기"}
+              onClick={() => onMeterStyle(strobe ? "needle" : "strobe")}
+            >
+              {strobe ? (
+                <Strobe getCents={() => engine.getSnapshot().needle} tolerance={settings.tolerance} status={snap.status} visible={voiced} />
+              ) : (
+                <Gauge cents={snap.needle} tolerance={settings.tolerance} status={snap.status} visible={voiced} />
+              )}
+            </button>
             <p className={`cents s-${snap.status}`} data-testid="cents">
               {voiced ? formatCents(snap.cents) : ""}
             </p>
@@ -60,6 +90,17 @@ export function TunerView({
               {snap.symbol ? <span className="sym">{snap.symbol}</span> : null}
               {snap.message}
             </p>
+            {harmony ? (
+              <p className={Math.abs(harmony.delta) <= settings.tolerance ? "harmony-line ok" : "harmony-line"} data-testid="harmony-hint">
+                화음 속 <strong>{harmony.role}</strong> · 순정률 목표 {harmony.targetCents > 0 ? `+${harmony.targetCents}` : harmony.targetCents}¢
+                {" · "}
+                {Math.abs(harmony.delta) <= settings.tolerance
+                  ? "✓ 맑게 울려요"
+                  : harmony.delta > 0
+                    ? `▲ ${harmony.delta}¢ 내려 보세요`
+                    : `▼ ${-harmony.delta}¢ 올려 보세요`}
+              </p>
+            ) : null}
             {voiced && snap.wobbleLabel ? (
               <p className="wobble">
                 <span>{snap.wobbleLabel}</span>

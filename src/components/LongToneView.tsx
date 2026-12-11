@@ -149,7 +149,7 @@ export function LongToneView({
     void engine.resume()
     if (!current.settings.demoMode) void engine.startMic()
     current.onDemoCue({ concertMidi: concert, windowSec: duration, hold: true, resetClock: true })
-    if (current.withDrone) engine.startDrone(frequency, "롱톤 드론")
+    if (current.withDrone) engine.startDrone({ frequencies: [frequency], rootConcert: concert, quality: "single" }, "롱톤 드론")
     setCount(3)
     setElapsed(0)
     setSeries([])
@@ -324,7 +324,7 @@ export function LongToneView({
             </button>
           ))
         )}
-        <p className="legal">수드 밴드튠 Lite · 이 기록은 이 기기에만 저장돼요.</p>
+        <p className="legal">수드 밴드 튜너 · 이 기록은 이 기기에만 저장돼요.</p>
       </section>
       {confirm ? (
         <ConfirmDialog
